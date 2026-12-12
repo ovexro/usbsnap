@@ -1,0 +1,168 @@
+//! egui front end: a background worker keeps the phone in sync, the UI shows status.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use eframe::egui;
+
+use crate::phone::{self, Outcome};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    /// No phone with USB debugging visible: show the setup wizard.
+    NoPhone,
+    Importing {
+        done: usize,
+        total: usize,
+    },
+    Idle,
+    Error(String),
+}
+
+pub struct Shared {
+    pub status: Status,
+    pub phone: Option<String>,
+    pub imported: Vec<PathBuf>,
+    pub baselined: Option<usize>,
+}
+
+type SharedRef = Arc<Mutex<Shared>>;
+
+fn lock(s: &SharedRef) -> std::sync::MutexGuard<'_, Shared> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn worker(shared: SharedRef, ctx: egui::Context) {
+    let set = |f: &dyn Fn(&mut Shared)| {
+        f(&mut lock(&shared));
+        ctx.request_repaint();
+    };
+    let mut phone = None;
+    loop {
+        if phone.is_none() {
+            match phone::connect() {
+                Ok(Some(p)) => {
+                    let name = p.name.clone();
+                    set(&|s| {
+                        s.phone = Some(name.clone());
+                        s.status = Status::Idle;
+                    });
+                    phone = Some(p);
+                }
+                Ok(None) => set(&|s| {
+                    s.phone = None;
+                    s.status = Status::NoPhone;
+                }),
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    set(&|s| {
+                        s.phone = None;
+                        s.status = Status::Error(msg.clone());
+                    });
+                }
+            }
+        }
+        if let Some(p) = &phone {
+            let result = p.sync(false, &|done, total| {
+                set(&|s| s.status = Status::Importing { done, total });
+            });
+            match result {
+                Ok(Outcome::Baselined(n)) => set(&|s| {
+                    s.baselined = Some(n);
+                    s.status = Status::Idle;
+                }),
+                Ok(Outcome::Imported(files)) => set(&|s| {
+                    s.imported.extend(files.iter().cloned());
+                    s.status = Status::Idle;
+                }),
+                Err(e) => {
+                    // Unplugged or revoked: drop the handle and look again.
+                    let msg = format!("{e:#}");
+                    set(&|s| s.status = Status::Error(msg.clone()));
+                    phone = None;
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(3));
+    }
+}
+
+pub struct App {
+    shared: SharedRef,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let shared = Arc::new(Mutex::new(Shared {
+            status: Status::NoPhone,
+            phone: None,
+            imported: Vec::new(),
+            baselined: None,
+        }));
+        let (s, ctx) = (shared.clone(), cc.egui_ctx.clone());
+        thread::spawn(move || worker(s, ctx));
+        Self { shared }
+    }
+}
+
+const WIZARD: [&str; 4] = [
+    "Connect the phone with a data cable and pick “File transfer” in the USB notification.",
+    "Settings → About phone: tap the OS version 7 times to unlock Developer options.",
+    "Settings → Additional settings → Developer options: turn on USB debugging.",
+    "Reconnect the cable and tap “Allow” on the phone (tick “Always allow”).",
+];
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let (status, phone, imported, baselined) = {
+            let s = lock(&self.shared);
+            (
+                s.status.clone(),
+                s.phone.clone(),
+                s.imported.clone(),
+                s.baselined,
+            )
+        };
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.heading("usbsnap");
+            ui.add_space(8.0);
+            match (&status, &phone) {
+                (Status::NoPhone, _) => {
+                    ui.label("No phone with USB debugging found. Set it up once:");
+                    ui.add_space(4.0);
+                    for (i, step) in WIZARD.iter().enumerate() {
+                        ui.label(format!("{}. {step}", i + 1));
+                    }
+                }
+                (Status::Importing { done, total }, p) => {
+                    ui.label(format!("{}: importing {done}/{total}…", p.as_deref().unwrap_or("phone")));
+                    ui.add(egui::ProgressBar::new(*done as f32 / (*total).max(1) as f32));
+                }
+                (Status::Idle, p) => {
+                    ui.label(format!("{}: connected, watching for new photos.", p.as_deref().unwrap_or("phone")));
+                }
+                (Status::Error(msg), _) => {
+                    ui.colored_label(egui::Color32::LIGHT_RED, format!("Problem: {msg}"));
+                    ui.label("Retrying automatically.");
+                }
+            }
+            if let Some(n) = baselined {
+                ui.add_space(4.0);
+                ui.weak(format!("First connection: {n} existing photos were skipped; only new ones are imported."));
+            }
+            if let Ok(dest) = phone::dest_dir() {
+                ui.add_space(8.0);
+                ui.label(format!("Saving to {}", dest.display()));
+            }
+            ui.separator();
+            ui.label(format!("Imported this session: {}", imported.len()));
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for p in imported.iter().rev() {
+                    ui.monospace(p.file_name().and_then(|n| n.to_str()).unwrap_or("?"));
+                }
+            });
+        });
+    }
+}
