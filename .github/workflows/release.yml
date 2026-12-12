@@ -1,0 +1,45 @@
+name: Release
+
+# Push a tag like v0.2.0 (it must match the version in Cargo.toml) and this
+# builds the .deb and the AppImage and attaches them to the GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Oldest supported glibc: the packages run on this release and newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libusb-1.0-0-dev libudev-dev
+
+      - name: Build the AppImage
+        run: sh packaging/build-appimage.sh
+
+      - name: Build the .deb
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "usbsnap ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" target/debian/*.deb dist/*.AppImage --clobber

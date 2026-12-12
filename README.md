@@ -6,6 +6,8 @@ Use your Android phone as a camera for your Linux PC, over a USB cable.
 - **A button on the PC takes the photo.** Handy when the phone sits on a stand, a tripod or a copy stand.
 - **No cloud, no account, no Wi-Fi.** Just the cable.
 
+![usbsnap importing photos from a phone](docs/screenshots/importing.png)
+
 ## Install
 
 On Debian, Ubuntu or Linux Mint (64-bit), one command:
@@ -17,6 +19,14 @@ curl -fsSL https://raw.githubusercontent.com/ovexro/usbsnap/main/install.sh | sh
 It downloads the latest release, installs it with `apt` (including everything it needs) and sets up USB access for your phone. Then start **usbsnap** from your application menu.
 
 Prefer to do it by hand? Download the `.deb` from the [Releases](https://github.com/ovexro/usbsnap/releases) page and run `sudo apt install ./usbsnap_*_amd64.deb`.
+
+**Other Linux distributions:** download `usbsnap-*-x86_64.AppImage` from the Releases page, make it executable (`chmod +x usbsnap-*.AppImage`) and run it. An AppImage cannot set up USB access by itself, so run this once:
+
+```sh
+sudo curl -fsSL https://raw.githubusercontent.com/ovexro/usbsnap/main/assets/70-usbsnap.rules -o /etc/udev/rules.d/70-usbsnap.rules && sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+(then unplug and replug the phone). If the AppImage will not start because FUSE is missing, run it as `./usbsnap-*.AppImage --appimage-extract-and-run`.
 
 <details>
 <summary>Build from source</summary>
@@ -41,7 +51,9 @@ Android keeps USB control switched off until you allow it. You do this once per 
 4. **Reconnect the cable.** The phone asks "Allow USB debugging?" (it shows this computer's key). Tick **Always allow from this computer** *before* you tap **Allow**. usbsnap keeps one key for this PC, so you only ever see this prompt once.
 5. **Xiaomi, Redmi and Poco only**, for the *Take a photo* button: in Developer options also turn on **USB debugging (Security settings)**. It asks you to sign in with a Mi account. Without it, importing works but the phone refuses remote button presses.
 
-The app should now say *connected, watching for new photos*.
+The app should now say *connected, watching for new photos*:
+
+![usbsnap connected, with the list of imported files](docs/screenshots/connected.png)
 
 ## Using it
 

@@ -162,6 +162,14 @@ impl App {
     }
 }
 
+/// `/home/me/Pictures/usbsnap` -> `~/Pictures/usbsnap`
+fn display_path(p: &std::path::Path) -> String {
+    match dirs::home_dir().and_then(|h| p.strip_prefix(h).ok().map(|r| r.to_owned())) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
+    }
+}
+
 const WIZARD: [&str; 5] = [
     "Connect the phone with a data cable and pick “File transfer” in the USB notification.",
     "Settings → About phone: tap the OS version 7 times to unlock Developer options.",
@@ -246,7 +254,7 @@ impl eframe::App for App {
             }
             if let Ok(dest) = phone::dest_dir() {
                 ui.add_space(8.0);
-                ui.label(format!("Saving to {}", dest.display()));
+                ui.label(format!("Saving to {}", display_path(&dest)));
             }
             ui.separator();
             ui.label(format!("Imported this session: {}", imported.len()));

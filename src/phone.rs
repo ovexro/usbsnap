@@ -53,9 +53,12 @@ pub fn dest_dir() -> Result<PathBuf> {
     if let Some(d) = std::env::var_os("USBSNAP_DEST") {
         return Ok(d.into());
     }
-    Ok(dirs::picture_dir()
-        .context("no Pictures dir")?
-        .join("usbsnap"))
+    // `dirs` only knows the Pictures folder when ~/.config/user-dirs.dirs exists;
+    // minimal systems do not have it, so fall back to ~/Pictures.
+    let pictures = dirs::picture_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Pictures")))
+        .context("no home directory")?;
+    Ok(pictures.join("usbsnap"))
 }
 
 /// `None` when no phone with USB debugging is plugged in.
