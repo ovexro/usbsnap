@@ -1,6 +1,6 @@
 [package]
 name = "usbsnap"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Use your Android phone as a camera over USB: auto-import new photos and press the shutter from the PC"
 license = "MIT"

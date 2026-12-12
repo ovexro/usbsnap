@@ -166,7 +166,7 @@ const WIZARD: [&str; 5] = [
     "Connect the phone with a data cable and pick “File transfer” in the USB notification.",
     "Settings → About phone: tap the OS version 7 times to unlock Developer options.",
     "Settings → Additional settings → Developer options: turn on USB debugging.",
-    "Reconnect the cable and tap “Allow” on the phone (tick “Always allow”).",
+    "Reconnect the cable. On the phone, tick “Always allow from this computer” first, then tap “Allow” (you only need to do this once).",
     "Xiaomi / Redmi / Poco only, for the “Take a photo” button: also turn on “USB debugging (Security settings)” in Developer options (needs a Mi account).",
 ];
 
