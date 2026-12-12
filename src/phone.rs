@@ -16,17 +16,32 @@ pub struct Phone {
     dev: ADBUSBDevice,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Only files that appeared since the last pass.
+    New,
+    /// Also the photos that were already on the phone (skips what is already copied).
+    All,
+}
+
 pub enum Outcome {
     /// First contact with this phone: existing files were marked as seen.
     Baselined(usize),
     Imported(Vec<PathBuf>),
 }
 
+/// `USBSNAP_DATA` / `USBSNAP_DEST` override the state and photo folders (used by tests).
 fn data_dir() -> Result<PathBuf> {
+    if let Some(d) = std::env::var_os("USBSNAP_DATA") {
+        return Ok(d.into());
+    }
     Ok(dirs::data_dir().context("no data dir")?.join("usbsnap"))
 }
 
 pub fn dest_dir() -> Result<PathBuf> {
+    if let Some(d) = std::env::var_os("USBSNAP_DEST") {
+        return Ok(d.into());
+    }
     Ok(dirs::picture_dir()
         .context("no Pictures dir")?
         .join("usbsnap"))
@@ -78,12 +93,12 @@ impl Phone {
     }
 
     /// One pass: import everything new. `progress(done, total)` is called as files finish.
-    pub fn sync(&self, import_existing: bool, progress: &dyn Fn(usize, usize)) -> Result<Outcome> {
+    pub fn sync(&self, mode: Mode, progress: &dyn Fn(usize, usize)) -> Result<Outcome> {
         let listing = self.listing()?;
         let state_path = data_dir()?.join(format!("{}.json", self.serial()?));
         let mut state = match State::load(&state_path)? {
             Some(s) => s,
-            None if import_existing => State::default(),
+            None if mode == Mode::All => State::default(),
             None => {
                 let mut s = State::default();
                 for e in &listing {
@@ -95,7 +110,19 @@ impl Phone {
         };
 
         let dest = dest_dir()?;
-        let todo = import::pending(&listing, &state);
+        let todo = match mode {
+            Mode::New => import::pending(&listing, &state),
+            Mode::All => import::missing_in(&listing, &dest),
+        };
+        if mode == Mode::All {
+            // Everything on the phone is now handled by this pass (or already
+            // copied); a failed pass is retried with another "import existing",
+            // which goes by what is in the folder, not by the state.
+            for e in &listing {
+                state.mark(e);
+            }
+            state.save(&state_path)?;
+        }
         let total = todo.len();
         let mut done = Vec::new();
         if total > 0 {

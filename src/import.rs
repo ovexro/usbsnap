@@ -79,6 +79,21 @@ pub fn pending(listing: &[Entry], state: &State) -> Vec<Entry> {
     v
 }
 
+/// Importable files not yet present in `dir` with the same name and size,
+/// oldest first. Used by "import existing": re-running never duplicates files.
+pub fn missing_in(listing: &[Entry], dir: &Path) -> Vec<Entry> {
+    let mut v: Vec<Entry> = listing
+        .iter()
+        .filter(|e| {
+            is_importable(e)
+                && fs::metadata(dir.join(&e.name)).ok().map(|m| m.len()) != Some(u64::from(e.size))
+        })
+        .cloned()
+        .collect();
+    v.sort_by(|a, b| a.time.cmp(&b.time).then_with(|| a.name.cmp(&b.name)));
+    v
+}
+
 /// Destination path; never overwrites an existing file with different content.
 pub fn destination(dir: &Path, e: &Entry) -> PathBuf {
     let first = dir.join(&e.name);
@@ -145,6 +160,28 @@ mod tests {
         let back = State::load(&path).unwrap().unwrap();
         assert!(back.contains(&e("a.jpg", 1, 10)));
         fs::remove_file(&path).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_in_skips_files_already_copied() {
+        let dir = std::env::temp_dir().join(format!("usbsnap-test-missing-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.jpg"), b"x").unwrap(); // size 1
+        fs::write(dir.join("b.jpg"), b"xx").unwrap(); // size 2, phone has 5
+        let list = [
+            e("a.jpg", 1, 1),
+            e("b.jpg", 5, 2),
+            e("c.jpg", 3, 3),
+            e(".trashed-d.jpg", 1, 4),
+        ];
+        let got: Vec<_> = missing_in(&list, &dir)
+            .into_iter()
+            .map(|x| x.name)
+            .collect();
+        assert_eq!(got, ["b.jpg", "c.jpg"]);
+        fs::remove_file(dir.join("a.jpg")).unwrap();
+        fs::remove_file(dir.join("b.jpg")).unwrap();
         fs::remove_dir(&dir).unwrap();
     }
 

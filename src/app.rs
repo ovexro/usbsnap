@@ -1,13 +1,14 @@
 //! egui front end: a background worker keeps the phone in sync, the UI shows status.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use eframe::egui;
 
-use crate::phone::{self, Outcome};
+use crate::phone::{self, Mode, Outcome};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -34,12 +35,13 @@ fn lock(s: &SharedRef) -> std::sync::MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn worker(shared: SharedRef, ctx: egui::Context) {
+fn worker(shared: SharedRef, import_all: Receiver<()>, ctx: egui::Context) {
     let set = |f: &dyn Fn(&mut Shared)| {
         f(&mut lock(&shared));
         ctx.request_repaint();
     };
     let mut phone = None;
+    let mut wake_all = false;
     loop {
         if phone.is_none() {
             match phone::connect() {
@@ -65,7 +67,8 @@ fn worker(shared: SharedRef, ctx: egui::Context) {
             }
         }
         if let Some(p) = &phone {
-            let result = p.sync(false, &|done, total| {
+            let mode = if wake_all { Mode::All } else { Mode::New };
+            let result = p.sync(mode, &|done, total| {
                 set(&|s| s.status = Status::Importing { done, total });
             });
             match result {
@@ -85,12 +88,16 @@ fn worker(shared: SharedRef, ctx: egui::Context) {
                 }
             }
         }
-        thread::sleep(Duration::from_secs(3));
+        // Sleep until the next pass, but wake at once when the user asks for "import all".
+        wake_all = import_all.recv_timeout(Duration::from_secs(3)).is_ok();
+        while import_all.try_recv().is_ok() {}
     }
 }
 
 pub struct App {
     shared: SharedRef,
+    import_all: Sender<()>,
+    confirming: bool,
 }
 
 impl App {
@@ -101,9 +108,14 @@ impl App {
             imported: Vec::new(),
             baselined: None,
         }));
+        let (import_all, rx) = mpsc::channel();
         let (s, ctx) = (shared.clone(), cc.egui_ctx.clone());
-        thread::spawn(move || worker(s, ctx));
-        Self { shared }
+        thread::spawn(move || worker(s, rx, ctx));
+        Self {
+            shared,
+            import_all,
+            confirming: false,
+        }
     }
 }
 
@@ -151,6 +163,23 @@ impl eframe::App for App {
             if let Some(n) = baselined {
                 ui.add_space(4.0);
                 ui.weak(format!("First connection: {n} existing photos were skipped; only new ones are imported."));
+            }
+            if status == Status::Idle {
+                ui.add_space(8.0);
+                if self.confirming {
+                    ui.label("Copy every photo and video in the phone's camera folder? This can be several GB; files already copied are skipped.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Import all").clicked() {
+                            let _ = self.import_all.send(());
+                            self.confirming = false;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirming = false;
+                        }
+                    });
+                } else if ui.button("Import existing photos…").clicked() {
+                    self.confirming = true;
+                }
             }
             if let Ok(dest) = phone::dest_dir() {
                 ui.add_space(8.0);
