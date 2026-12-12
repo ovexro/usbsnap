@@ -48,14 +48,14 @@ The app should now say *connected, watching for new photos*.
 - **Importing is automatic.** Photos and videos from the phone's camera folder (`DCIM/Camera`) are copied to `~/Pictures/usbsnap` while the app is open and the phone is plugged in.
 - **The first time you connect a phone, your existing photos are skipped**, so you are not flooded with thousands of files. Want them? Click **Import existing photos…**. Files already copied are never copied twice, and you can press **Stop** at any time and continue later.
 - **Take a photo with the phone** wakes the screen, opens the camera app and presses the shutter. The new photo then arrives like any other. Keep the phone unlocked.
-- Nothing is ever deleted from the phone.
+- Nothing is ever deleted from the phone. The only phone setting usbsnap changes is the 7-day USB-debugging authorization timeout (turned off, so you are not asked again); you can turn it back on in Developer options.
 
 ## Troubleshooting
 
 | What you see | What to do |
 |---|---|
 | "No phone with USB debugging found" | Check the cable (data, not charge-only), choose *File transfer* on the phone, and repeat the setup steps above. |
-| Phone asks "Allow USB debugging?" again | Tick **Always allow from this computer** in the prompt. If it returns after about a week, open Developer options and switch **Disable adb authorization timeout** ON (Android otherwise forgets the PC after 7 days). usbsnap 0.1.0 asked on every connection; update with the install command above. |
+| Phone asks "Allow USB debugging?" again | Tick **Always allow from this computer** in the prompt. usbsnap also switches off Android's 7-day authorization timeout on the phone (the *Disable adb authorization timeout* developer option), so you approve the PC once. usbsnap 0.1.0 asked on every connection; update with the install command above. |
 | "The phone blocks remote key presses" | Xiaomi/Poco: turn on *USB debugging (Security settings)* (step 5). |
 | Permission denied / phone not detected after install | Unplug and replug the phone once (the install sets up a udev rule). |
 | Nothing happens after the shutter button | Unlock the phone. Only the phone's stock camera app is supported for now. |

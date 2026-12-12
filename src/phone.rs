@@ -65,11 +65,26 @@ pub fn connect() -> Result<Option<Phone>> {
         return Ok(None);
     };
     let key = crate::key::ensure_key(&data_dir()?)?;
-    let dev = ADBUSBDevice::new_with_custom_private_key(info.vendor_id, info.product_id, key)?;
-    Ok(Some(Phone {
+    // Right after another session ended abruptly the first USB handshake can
+    // fail (`Overflow`); a short pause and another try succeeds. Retry quietly
+    // so the user never sees that.
+    let mut attempt = 1;
+    let dev = loop {
+        match ADBUSBDevice::new_with_custom_private_key(info.vendor_id, info.product_id, &key) {
+            Ok(dev) => break dev,
+            Err(_) if attempt < 3 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(800));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let phone = Phone {
         name: info.device_description.clone(),
         dev,
-    }))
+    };
+    phone.disable_auth_timeout();
+    Ok(Some(phone))
 }
 
 /// Why a remote shutter press did not happen.
@@ -101,6 +116,20 @@ impl Phone {
         let mut out = Vec::new();
         self.dev.shell_command(cmd, Some(&mut out), None)?;
         Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Android forgets an approved PC after 7 days (`adb_allowed_connection_time`,
+    /// the "Disable adb authorization timeout" developer option). Turn the timeout
+    /// off so the user is not asked again. Best effort: older or locked-down
+    /// phones may refuse, and then the normal 7-day behaviour simply stays.
+    fn disable_auth_timeout(&self) {
+        const KEY: &str = "adb_allowed_connection_time";
+        let Ok(current) = self.shell(&format!("settings get global {KEY}")) else {
+            return;
+        };
+        if current.trim() != "0" {
+            let _ = self.shell(&format!("settings put global {KEY} 0"));
+        }
     }
 
     /// Wake the screen, open the stock camera and press its shutter key.
