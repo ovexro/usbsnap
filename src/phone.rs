@@ -42,7 +42,7 @@ pub struct Hooks<'a> {
 }
 
 /// `USBSNAP_DATA` / `USBSNAP_DEST` override the state and photo folders (used by tests).
-fn data_dir() -> Result<PathBuf> {
+pub fn data_dir() -> Result<PathBuf> {
     if let Some(d) = std::env::var_os("USBSNAP_DATA") {
         return Ok(d.into());
     }
@@ -64,7 +64,8 @@ pub fn connect() -> Result<Option<Phone>> {
     let Some(info) = devices.first() else {
         return Ok(None);
     };
-    let dev = ADBUSBDevice::new(info.vendor_id, info.product_id)?;
+    let key = crate::key::ensure_key(&data_dir()?)?;
+    let dev = ADBUSBDevice::new_with_custom_private_key(info.vendor_id, info.product_id, key)?;
     Ok(Some(Phone {
         name: info.device_description.clone(),
         dev,

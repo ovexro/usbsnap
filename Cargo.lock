@@ -3923,6 +3923,8 @@ dependencies = [
  "anyhow",
  "dirs",
  "eframe",
+ "rand",
+ "rsa",
  "serde",
  "serde_json",
 ]
