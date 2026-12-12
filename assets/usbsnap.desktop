@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=usbsnap
+GenericName=Phone camera over USB
+Comment=Use your Android phone as a camera: auto-import new photos and press the shutter from the PC
+Exec=usbsnap
+Icon=usbsnap
+Terminal=false
+Categories=Graphics;Photography;
+StartupWMClass=usbsnap

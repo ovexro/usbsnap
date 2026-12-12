@@ -2,6 +2,12 @@
 name = "usbsnap"
 version = "0.1.0"
 edition = "2024"
+description = "Use your Android phone as a camera over USB: auto-import new photos and press the shutter from the PC"
+license = "MIT"
+repository = "https://github.com/ovexro/usbsnap"
+readme = "README.md"
+keywords = ["android", "adb", "camera", "usb", "photos"]
+categories = ["multimedia"]
 
 [dependencies]
 adb_client = { version = "4.0.1", features = ["usb"] }
@@ -10,3 +16,20 @@ dirs = "7.0.0"
 eframe = "0.35.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+
+[package.metadata.deb]
+maintainer = "Ovidiu Drobotă <ovexro@users.noreply.github.com>"
+section = "graphics"
+priority = "optional"
+# The GUI toolkit loads these at run time, so `$auto` cannot see them.
+depends = "$auto, libusb-1.0-0, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1, libvulkan1"
+extended-description = """\
+Plug in an Android phone with USB debugging on: new photos are copied to \
+~/Pictures/usbsnap automatically, and a button takes a photo from the PC."""
+assets = [
+    ["target/release/usbsnap", "usr/bin/", "755"],
+    ["assets/usbsnap.desktop", "usr/share/applications/", "644"],
+    ["assets/usbsnap.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["assets/70-usbsnap.rules", "usr/lib/udev/rules.d/", "644"],
+    ["README.md", "usr/share/doc/usbsnap/", "644"],
+]
