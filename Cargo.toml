@@ -1,0 +1,8 @@
+[package]
+name = "usbsnap"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+adb_client = { version = "4.0.1", features = ["usb"] }
+anyhow = "1.0.105"
