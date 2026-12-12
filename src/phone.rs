@@ -27,7 +27,18 @@ pub enum Mode {
 pub enum Outcome {
     /// First contact with this phone: existing files were marked as seen.
     Baselined(usize),
-    Imported(Vec<PathBuf>),
+    /// The pass ended (all files copied, or stopped by the user).
+    Imported,
+}
+
+/// Callbacks the UI hands to a sync pass.
+pub struct Hooks<'a> {
+    /// `(done, total)` before each file and at the end.
+    pub progress: &'a dyn Fn(usize, usize),
+    /// A file finished copying.
+    pub file_done: &'a dyn Fn(PathBuf),
+    /// Checked between files; true stops the pass.
+    pub stop: &'a dyn Fn() -> bool,
 }
 
 /// `USBSNAP_DATA` / `USBSNAP_DEST` override the state and photo folders (used by tests).
@@ -137,8 +148,8 @@ impl Phone {
             .collect())
     }
 
-    /// One pass: import everything new. `progress(done, total)` is called as files finish.
-    pub fn sync(&self, mode: Mode, progress: &dyn Fn(usize, usize)) -> Result<Outcome> {
+    /// One pass: import everything new.
+    pub fn sync(&self, mode: Mode, hooks: &Hooks) -> Result<Outcome> {
         let listing = self.listing()?;
         let state_path = data_dir()?.join(format!("{}.json", self.serial()?));
         let mut state = match State::load(&state_path)? {
@@ -169,12 +180,15 @@ impl Phone {
             state.save(&state_path)?;
         }
         let total = todo.len();
-        let mut done = Vec::new();
+        let mut done = 0;
         if total > 0 {
             fs::create_dir_all(&dest)?;
         }
         for e in todo {
-            progress(done.len(), total);
+            if (hooks.stop)() {
+                break;
+            }
+            (hooks.progress)(done, total);
             let target = import::destination(&dest, &e);
             let mut part = target.clone().into_os_string();
             part.push(".part");
@@ -187,9 +201,10 @@ impl Phone {
             fs::rename(&part, &target)?;
             state.mark(&e);
             state.save(&state_path)?;
-            done.push(target);
+            done += 1;
+            (hooks.file_done)(target);
         }
-        progress(done.len(), total);
-        Ok(Outcome::Imported(done))
+        (hooks.progress)(done, total);
+        Ok(Outcome::Imported)
     }
 }

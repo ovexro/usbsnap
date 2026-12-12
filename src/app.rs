@@ -1,6 +1,7 @@
 //! egui front end: a background worker keeps the phone in sync, the UI shows status.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -8,7 +9,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use crate::phone::{self, Mode, Outcome};
+use crate::phone::{self, Hooks, Mode, Outcome};
 
 /// Requests from the UI to the worker.
 pub enum Cmd {
@@ -23,6 +24,8 @@ pub enum Status {
     Importing {
         done: usize,
         total: usize,
+        /// Only a bulk "import existing" can be stopped; new photos always finish.
+        can_stop: bool,
     },
     Idle,
     Error(String),
@@ -43,7 +46,7 @@ fn lock(s: &SharedRef) -> std::sync::MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn worker(shared: SharedRef, rx: Receiver<Cmd>, ctx: egui::Context) {
+fn worker(shared: SharedRef, rx: Receiver<Cmd>, stop: Arc<AtomicBool>, ctx: egui::Context) {
     let set = |f: &dyn Fn(&mut Shared)| {
         f(&mut lock(&shared));
         ctx.request_repaint();
@@ -83,18 +86,30 @@ fn worker(shared: SharedRef, rx: Receiver<Cmd>, ctx: egui::Context) {
                 set(&|s| s.notice = Some(msg.clone()));
             }
             let mode = if wake_all { Mode::All } else { Mode::New };
-            let result = p.sync(mode, &|done, total| {
-                set(&|s| s.status = Status::Importing { done, total });
-            });
+            stop.store(false, Ordering::SeqCst);
+            let can_stop = mode == Mode::All;
+            let result = p.sync(
+                mode,
+                &Hooks {
+                    progress: &|done, total| {
+                        set(&|s| {
+                            s.status = Status::Importing {
+                                done,
+                                total,
+                                can_stop,
+                            }
+                        });
+                    },
+                    file_done: &|path| set(&|s| s.imported.push(path.clone())),
+                    stop: &|| can_stop && stop.load(Ordering::SeqCst),
+                },
+            );
             match result {
                 Ok(Outcome::Baselined(n)) => set(&|s| {
                     s.baselined = Some(n);
                     s.status = Status::Idle;
                 }),
-                Ok(Outcome::Imported(files)) => set(&|s| {
-                    s.imported.extend(files.iter().cloned());
-                    s.status = Status::Idle;
-                }),
+                Ok(Outcome::Imported) => set(&|s| s.status = Status::Idle),
                 Err(e) => {
                     // Unplugged or revoked: drop the handle and look again.
                     let msg = format!("{e:#}");
@@ -121,6 +136,7 @@ fn worker(shared: SharedRef, rx: Receiver<Cmd>, ctx: egui::Context) {
 pub struct App {
     shared: SharedRef,
     cmds: Sender<Cmd>,
+    stop: Arc<AtomicBool>,
     confirming: bool,
 }
 
@@ -134,21 +150,24 @@ impl App {
             notice: None,
         }));
         let (cmds, rx) = mpsc::channel();
-        let (s, ctx) = (shared.clone(), cc.egui_ctx.clone());
-        thread::spawn(move || worker(s, rx, ctx));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (s, st, ctx) = (shared.clone(), stop.clone(), cc.egui_ctx.clone());
+        thread::spawn(move || worker(s, rx, st, ctx));
         Self {
             shared,
             cmds,
+            stop,
             confirming: false,
         }
     }
 }
 
-const WIZARD: [&str; 4] = [
+const WIZARD: [&str; 5] = [
     "Connect the phone with a data cable and pick “File transfer” in the USB notification.",
     "Settings → About phone: tap the OS version 7 times to unlock Developer options.",
     "Settings → Additional settings → Developer options: turn on USB debugging.",
     "Reconnect the cable and tap “Allow” on the phone (tick “Always allow”).",
+    "Xiaomi / Redmi / Poco only, for the “Take a photo” button: also turn on “USB debugging (Security settings)” in Developer options (needs a Mi account).",
 ];
 
 impl eframe::App for App {
@@ -174,9 +193,19 @@ impl eframe::App for App {
                         ui.label(format!("{}. {step}", i + 1));
                     }
                 }
-                (Status::Importing { done, total }, p) => {
+                (
+                    Status::Importing {
+                        done,
+                        total,
+                        can_stop,
+                    },
+                    p,
+                ) => {
                     ui.label(format!("{}: importing {done}/{total}…", p.as_deref().unwrap_or("phone")));
                     ui.add(egui::ProgressBar::new(*done as f32 / (*total).max(1) as f32));
+                    if *can_stop && ui.button("Stop").clicked() {
+                        self.stop.store(true, Ordering::SeqCst);
+                    }
                 }
                 (Status::Idle, p) => {
                     ui.label(format!("{}: connected, watching for new photos.", p.as_deref().unwrap_or("phone")));
