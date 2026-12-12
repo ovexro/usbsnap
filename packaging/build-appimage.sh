@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build dist/usbsnap-<version>-x86_64.AppImage from the release binary.
-# Needs: cargo, curl, sha256sum, and libusb-1.0-0 installed (it is bundled).
+# Needs: cargo, curl, sha256sum. libusb is linked statically into the binary.
 # Build on the OLDEST system you want to support (the AppImage needs at least
 # the glibc of the machine that built it); the release workflow uses Ubuntu 22.04.
 set -eu
@@ -18,20 +18,14 @@ cargo build --release --locked
 
 mkdir -p "${OUT:?}"
 rm -rf "${APPDIR:?}"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib"
+mkdir -p "$APPDIR/usr/bin"
 install -m 755 target/release/usbsnap "$APPDIR/usr/bin/usbsnap"
 cp assets/usbsnap.desktop "$APPDIR/usbsnap.desktop"
 cp assets/usbsnap.svg "$APPDIR/usbsnap.svg"
 
-# libusb is the one library the program links to that desktops do not always have.
-libusb="$(ldd target/release/usbsnap | awk '/libusb-1.0/ {print $3; exit}')"
-[ -f "$libusb" ] || { echo "libusb-1.0 not found; install libusb-1.0-0" >&2; exit 1; }
-cp -L "$libusb" "$APPDIR/usr/lib/"
-
 cat > "$APPDIR/AppRun" <<'RUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$HERE/usr/bin/usbsnap" "$@"
 RUN
 chmod 755 "$APPDIR/AppRun"

@@ -24,7 +24,7 @@ maintainer = "Ovidiu Drobotă <ovexro@users.noreply.github.com>"
 section = "graphics"
 priority = "optional"
 # The GUI toolkit loads these at run time, so `$auto` cannot see them.
-depends = "$auto, libusb-1.0-0, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1, libvulkan1"
+depends = "$auto, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1, libvulkan1"
 extended-description = """\
 Plug in an Android phone with USB debugging on: new photos are copied to \
 ~/Pictures/usbsnap automatically, and a button takes a photo from the PC."""
