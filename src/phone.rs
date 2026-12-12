@@ -60,7 +60,52 @@ pub fn connect() -> Result<Option<Phone>> {
     }))
 }
 
+/// Why a remote shutter press did not happen.
+#[derive(Debug)]
+pub enum ShutterError {
+    /// The phone refuses `adb shell input`. On Xiaomi/Poco this is the
+    /// "USB debugging (Security settings)" switch in Developer options.
+    InputBlocked,
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Display for ShutterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InputBlocked => write!(
+                f,
+                "The phone blocks remote key presses. Turn on “USB debugging (Security settings)” in Developer options (Xiaomi/Poco), then try again."
+            ),
+            Self::Other(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+const KEYCODE_WAKEUP: &str = "224";
+const KEYCODE_CAMERA: &str = "27";
+
 impl Phone {
+    fn shell(&self, cmd: &str) -> Result<String> {
+        let mut out = Vec::new();
+        self.dev.shell_command(cmd, Some(&mut out), None)?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Wake the screen, open the stock camera and press its shutter key.
+    pub fn shutter(&self) -> std::result::Result<(), ShutterError> {
+        let run = |cmd: &str| self.shell(cmd).map_err(ShutterError::Other);
+        if run(&format!("input keyevent {KEYCODE_WAKEUP}"))?.contains("INJECT_EVENTS") {
+            return Err(ShutterError::InputBlocked);
+        }
+        run("am start -a android.media.action.STILL_IMAGE_CAMERA")?;
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let out = run(&format!("input keyevent {KEYCODE_CAMERA}"))?;
+        if out.contains("INJECT_EVENTS") {
+            return Err(ShutterError::InputBlocked);
+        }
+        Ok(())
+    }
+
     fn serial(&self) -> Result<String> {
         let mut out = Vec::new();
         self.dev

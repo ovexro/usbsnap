@@ -10,6 +10,12 @@ use eframe::egui;
 
 use crate::phone::{self, Mode, Outcome};
 
+/// Requests from the UI to the worker.
+pub enum Cmd {
+    ImportAll,
+    Shutter,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     /// No phone with USB debugging visible: show the setup wizard.
@@ -27,6 +33,8 @@ pub struct Shared {
     pub phone: Option<String>,
     pub imported: Vec<PathBuf>,
     pub baselined: Option<usize>,
+    /// Last problem worth telling the user (e.g. remote shutter blocked).
+    pub notice: Option<String>,
 }
 
 type SharedRef = Arc<Mutex<Shared>>;
@@ -35,13 +43,14 @@ fn lock(s: &SharedRef) -> std::sync::MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn worker(shared: SharedRef, import_all: Receiver<()>, ctx: egui::Context) {
+fn worker(shared: SharedRef, rx: Receiver<Cmd>, ctx: egui::Context) {
     let set = |f: &dyn Fn(&mut Shared)| {
         f(&mut lock(&shared));
         ctx.request_repaint();
     };
     let mut phone = None;
     let mut wake_all = false;
+    let mut shutter = false;
     loop {
         if phone.is_none() {
             match phone::connect() {
@@ -67,6 +76,12 @@ fn worker(shared: SharedRef, import_all: Receiver<()>, ctx: egui::Context) {
             }
         }
         if let Some(p) = &phone {
+            if std::mem::take(&mut shutter)
+                && let Err(e) = p.shutter()
+            {
+                let msg = e.to_string();
+                set(&|s| s.notice = Some(msg.clone()));
+            }
             let mode = if wake_all { Mode::All } else { Mode::New };
             let result = p.sync(mode, &|done, total| {
                 set(&|s| s.status = Status::Importing { done, total });
@@ -89,14 +104,23 @@ fn worker(shared: SharedRef, import_all: Receiver<()>, ctx: egui::Context) {
             }
         }
         // Sleep until the next pass, but wake at once when the user asks for "import all".
-        wake_all = import_all.recv_timeout(Duration::from_secs(3)).is_ok();
-        while import_all.try_recv().is_ok() {}
+        wake_all = false;
+        let first = rx.recv_timeout(Duration::from_secs(3)).ok();
+        for cmd in first
+            .into_iter()
+            .chain(std::iter::from_fn(|| rx.try_recv().ok()))
+        {
+            match cmd {
+                Cmd::ImportAll => wake_all = true,
+                Cmd::Shutter => shutter = true,
+            }
+        }
     }
 }
 
 pub struct App {
     shared: SharedRef,
-    import_all: Sender<()>,
+    cmds: Sender<Cmd>,
     confirming: bool,
 }
 
@@ -107,13 +131,14 @@ impl App {
             phone: None,
             imported: Vec::new(),
             baselined: None,
+            notice: None,
         }));
-        let (import_all, rx) = mpsc::channel();
+        let (cmds, rx) = mpsc::channel();
         let (s, ctx) = (shared.clone(), cc.egui_ctx.clone());
         thread::spawn(move || worker(s, rx, ctx));
         Self {
             shared,
-            import_all,
+            cmds,
             confirming: false,
         }
     }
@@ -128,13 +153,14 @@ const WIZARD: [&str; 4] = [
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let (status, phone, imported, baselined) = {
+        let (status, phone, imported, baselined, notice) = {
             let s = lock(&self.shared);
             (
                 s.status.clone(),
                 s.phone.clone(),
                 s.imported.clone(),
                 s.baselined,
+                s.notice.clone(),
             )
         };
         egui::CentralPanel::default().show(ui, |ui| {
@@ -166,11 +192,19 @@ impl eframe::App for App {
             }
             if status == Status::Idle {
                 ui.add_space(8.0);
+                if ui.button("Take a photo with the phone").clicked() {
+                    lock(&self.shared).notice = None;
+                    let _ = self.cmds.send(Cmd::Shutter);
+                }
+                if let Some(n) = &notice {
+                    ui.colored_label(egui::Color32::LIGHT_RED, n);
+                }
+                ui.add_space(4.0);
                 if self.confirming {
                     ui.label("Copy every photo and video in the phone's camera folder? This can be several GB; files already copied are skipped.");
                     ui.horizontal(|ui| {
                         if ui.button("Import all").clicked() {
-                            let _ = self.import_all.send(());
+                            let _ = self.cmds.send(Cmd::ImportAll);
                             self.confirming = false;
                         }
                         if ui.button("Cancel").clicked() {
